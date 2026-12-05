@@ -5,6 +5,16 @@ function json(o, status) {
   });
 }
 
+function authed(request, env) {
+  const want = String((env && env.JZT_TOKEN) || '');
+  const got = String(request.headers.get('x-jzt-key') || '');
+  if (!want) return false;
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0;
+}
+
 function sameOrigin(request) {
   const origin = request.headers.get('Origin');
   if (!origin) return true;
@@ -14,7 +24,9 @@ function sameOrigin(request) {
   return oh === host;
 }
 
-export async function onRequestGet({ env }) {
+export async function onRequestGet({ request, env }) {
+  if (!env || !env.JZT_TOKEN) return json({ ok: false, error: 'not configured' }, 503);
+  if (!authed(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
   const files = [];
   let total = 0;
 
@@ -62,6 +74,8 @@ export async function onRequestGet({ env }) {
 }
 
 export async function onRequestPost({ request, env }) {
+  if (!env || !env.JZT_TOKEN) return json({ ok: false, error: 'not configured' }, 503);
+  if (!authed(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
   if (!sameOrigin(request)) return json({ ok: false, error: 'cross-origin delete not allowed' }, 403);
   let body;
   try { body = await request.json(); } catch (e) { return json({ ok: false, error: 'bad json' }, 400); }

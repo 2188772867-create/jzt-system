@@ -6,8 +6,20 @@ function json(o, status) {
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
+function authed(request, env) {
+  const want = String((env && env.JZT_TOKEN) || '');
+  const got = String(request.headers.get('x-jzt-key') || '');
+  if (!want) return false;
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0;
+}
+
 
 export async function onRequestPost({ request, env }) {
+  if (!env || !env.JZT_TOKEN) return json({ ok: false, error: 'not configured' }, 503);
+  if (!authed(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
   const host = new URL(request.url).host;
   const origin = request.headers.get('Origin');
   if (origin) {

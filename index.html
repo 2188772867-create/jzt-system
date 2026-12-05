@@ -1326,7 +1326,7 @@ var XLSX={};function make_xlsx_lib(a){a.version="0.18.5",a.style_version="1.2.0"
   function isAdvisor(m) { return !!(m && m.r === 'advisor'); }
 
   var KEY = 'jzt_perf_v1';
-  var CLOUD_BASE = 'https://lcn9fwxqp36i.doubaoapps.com/app/app_17k6fg4xscc/api';
+  var API_STATE = '/api/state';
   var CLOUD = { ready: false, booting: true, snap: {}, pushing: false, timer: null, poll: null };
   var $ = function (s, e) { return (e || document).querySelector(s); };
   var num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
@@ -1508,22 +1508,42 @@ function applyAppointments() {
 
 
   /* ---------------- 云端同步（PostgreSQL 文档存储） ---------------- */
-  function cUrl(p) { return CLOUD_BASE + p; }
+  var KEY_LS = 'jzt_key_v1';
+  function apiKeyGet() { try { return localStorage.getItem(KEY_LS) || ''; } catch (e) { return ''; } }
+  function apiKeySet(v) { try { if (v) localStorage.setItem(KEY_LS, v); else localStorage.removeItem(KEY_LS); } catch (e) {} }
+  function apiH(h) { var o = h || {}; o['x-jzt-key'] = apiKeyGet(); return o; }
   function cGet(path) {
-    return fetch(cUrl(path), { cache: 'no-store' }).then(function (r) {
+    var q = '';
+    if (path.indexOf('/state?') === 0) q = path.slice(7);
+    else if (path.indexOf('/states?') === 0) q = path.slice(8);
+    else q = String(path || '').replace(/^\//, '');
+    return fetch(API_STATE + '?' + q, { cache: 'no-store', headers: { 'x-jzt-key': apiKeyGet() } }).then(function (r) {
+      if (r.status === 401) { var e = new Error('need key'); e.auth = true; throw e; }
+      if (r.status === 503) { var e2 = new Error('not configured'); e2.cfg = true; throw e2; }
       if (!r.ok) throw new Error('cloud ' + r.status);
       return r.json();
     });
   }
   function cPost(key, data) {
-    return fetch(cUrl('/state'), {
+    return fetch(API_STATE, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-jzt-key': apiKeyGet() },
       body: JSON.stringify({ key: key, data: data })
     }).then(function (r) {
+      if (r.status === 401) { var e = new Error('need key'); e.auth = true; throw e; }
+      if (r.status === 503) { var e2 = new Error('not configured'); e2.cfg = true; throw e2; }
       if (!r.ok) throw new Error('cloud ' + r.status);
       return r.json();
     });
+  }
+  function needKey(tip) {
+    if (view.keySheet) return;
+    view.keySheet = true;
+    openSheet('系统访问口令', '<div class="small muted" style="line-height:1.9">为避免数据被外人读取，本机首次使用需输入一次访问口令（由团长提供）。输入后自动记住，以后不用再输。</div>' +
+      '<div class="field" style="margin-top:12px"><label>访问口令</label><input id="jztKeyIn" class="rinput" autocomplete="off" placeholder="请输入访问口令"></div>' +
+      '<div class="small" style="color:#C0392B;margin:6px 0 0;min-height:18px">' + (tip ? esc(tip) : '') + '</div>' +
+      '<button class="btn btn-primary btn-block" data-a="jzt-key-ok" style="margin-top:12px">确认并进入</button>' +
+      '<div class="small muted" style="margin-top:10px">口令只保存在这台设备，不会写进代码或仓库。</div>');
   }
   function cList(prefix) {
     return cGet('/states?prefix=' + encodeURIComponent(prefix) + '&limit=2000').then(function (r) { return r.items || []; });
@@ -1734,9 +1754,10 @@ function applyAppointments() {
     var cur = stateStrMap();
     CLOUD.pushing = true; syncBadge('同步中…', false);
     return runLimited(pushTasks(cur, Object.keys(cur)), 6).then(function (res) {
-      var ok = true;
-      res.forEach(function (r) { if (r.ok) CLOUD.snap[r.key] = r.str; else ok = false; });
+      var ok = true, auth = false;
+      res.forEach(function (r) { if (r.ok) { CLOUD.snap[r.key] = r.str; } else { ok = false; if (r.err && r.err.auth) auth = true; } });
       CLOUD.pushing = false;
+      if (auth) { CLOUD.ready = false; syncBadge('需要访问口令', true); needKey('口令不正确或已失效，请重新输入'); return; }
       syncBadge(ok ? '云端已同步' : '同步失败，重试中', !ok);
       if (!ok) setTimeout(cloudSchedule, 3000);
     });
@@ -1751,12 +1772,13 @@ function applyAppointments() {
     if (!list.length) { syncBadge('云端已同步', false); return; }
     CLOUD.pushing = true; syncBadge('同步中…', false);
     runLimited(pushTasks(cur, list), 5).then(function (res) {
-      var fail = 0;
+      var fail = 0, auth = false;
       res.forEach(function (r) {
-        if (!r.ok) { fail++; return; }
+        if (!r.ok) { fail++; if (r.err && r.err.auth) auth = true; return; }
         if (r.del) delete CLOUD.snap[r.key]; else CLOUD.snap[r.key] = r.str;
       });
       CLOUD.pushing = false;
+      if (auth) { CLOUD.ready = false; syncBadge('需要访问口令', true); needKey('口令不正确或已失效，请重新输入'); return; }
       if (fail) { syncBadge('同步失败，重试中', true); setTimeout(cloudSchedule, 3000); }
       else syncBadge('云端已同步', false);
     });
@@ -1767,6 +1789,7 @@ function applyAppointments() {
   }
   function cloudBoot() {
     if (typeof fetch !== 'function') { CLOUD.ready = false; CLOUD.booting = false; syncBadge('本地模式', true); return Promise.resolve(); }
+    if (!apiKeyGet()) { CLOUD.ready = false; CLOUD.booting = false; syncBadge('等待访问口令', true); needKey(''); return Promise.resolve(); }
     syncBadge('正在同步云端…', false);
     return Promise.all([cList('cfg:'), cList('sub:'), cList('manual:'), cList('void:'), cList('adj:'), cList('user:'), cList('reg:'), cList('fb:'), cList('rp:'), cList('rb:'), cList('ra:'), cList('cv:'), cList('pay:'), cList('ev:'), cList('rs:'), cList('acc:'), cList('fxt:'), cList('fxs:')]).then(function (groups) {
       var items = [];
@@ -1783,7 +1806,19 @@ function applyAppointments() {
       CLOUD.ready = true; CLOUD.booting = false;
       syncBadge('云端已同步', false);
       cloudSchedule();
-    }).catch(function () {
+    }).catch(function (e) {
+      if (e && e.cfg) {
+        CLOUD.ready = false; CLOUD.booting = false;
+        syncBadge('云端未配置口令', true);
+        toast('云端尚未配置访问口令，暂时只能用本机数据');
+        return;
+      }
+      if (e && e.auth) {
+        CLOUD.ready = false; CLOUD.booting = false;
+        syncBadge('需要访问口令', true);
+        needKey('口令不正确或已失效，请重新输入');
+        return;
+      }
       CLOUD.ready = true; CLOUD.booting = false;
       CLOUD.snap = stateStrMap();
       syncBadge('云端连接失败', true);
@@ -1839,7 +1874,7 @@ function applyAppointments() {
     try { fd.append('file', blob, item.n || (item.k + '.bin')); } catch (e) { return Promise.resolve(''); }
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 120000) : null;
-    return fetch('/api/upload', { method: 'POST', body: fd, signal: ctl ? ctl.signal : undefined })
+    return fetch('/api/upload', { method: 'POST', headers: apiH(), body: fd, signal: ctl ? ctl.signal : undefined })
       .then(function (r) { if (!r.ok) throw new Error('upload ' + r.status); return r.json(); })
       .then(function (j) { if (j && j.ok && j.url) return String(j.url); return ''; })
       .catch(function () { return ''; })
@@ -1866,7 +1901,7 @@ function applyAppointments() {
   function cloudFileDel(u) {
     var k = cloudKeyOf(u);
     if (!k) return Promise.resolve(false);
-    return fetch('/api/file/' + k, { method: 'DELETE' })
+    return fetch('/api/file/' + k, { method: 'DELETE', headers: apiH() })
       .then(function (r) { return r.ok; })
       .catch(function () { return false; });
   }
@@ -4988,14 +5023,14 @@ function usersHTML(m) {
   }
   function stFillSummary() {
     if (!$('#stSummary')) return;
-    fetch('/api/storage').then(function (r) { return r.json(); }).then(function (j) {
+    fetch('/api/storage', { headers: apiH() }).then(function (r) { return r.json(); }).then(function (j) {
       var b = $('#stSummary'); if (b) b.innerHTML = stSummaryHTML(j);
     }).catch(function () {
       var b = $('#stSummary'); if (b) b.innerHTML = '<div class="small muted">云端用量读取失败，请检查网络或存储绑定</div>';
     });
   }
   function stLoad() {
-    fetch('/api/storage').then(function (r) { return r.json(); }).then(function (j) {
+    fetch('/api/storage', { headers: apiH() }).then(function (r) { return r.json(); }).then(function (j) {
       var box = $('#stList'); if (!box) return;
       if (!j || !j.ok) { box.innerHTML = '<div class="empty"><span class="ec">空</span>云端存储未就绪</div>'; return; }
       var ref = '';
@@ -5028,7 +5063,7 @@ function usersHTML(m) {
   function stDel(k, nm) {
     if (!k) return;
     askConfirm('删除这个云端文件？', '<b>' + esc(nm || String(k).split('/').pop()) + '</b><br><br>如果它仍被某条公告、申报或佐证引用，删除后对方将无法再查看该附件。', function () {
-      fetch('/api/file/' + k, { method: 'DELETE' }).then(function (r) { return r.ok; }).then(function (ok) {
+      fetch('/api/file/' + k, { method: 'DELETE', headers: apiH() }).then(function (r) { return r.ok; }).then(function (ok) {
         toast(ok ? '已删除' : '删除失败，请重试');
         openStoreMgr();
       }).catch(function () { toast('删除失败，请检查网络'); openStoreMgr(); });
@@ -5042,7 +5077,7 @@ function usersHTML(m) {
       (function step() {
         var part = keys.splice(0, 100);
         if (!part.length) { toast('已清理 ' + done + ' 个云端文件'); openStoreMgr(); return; }
-        fetch('/api/storage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys: part }) })
+        fetch('/api/storage', { method: 'POST', headers: apiH({ 'content-type': 'application/json' }), body: JSON.stringify({ keys: part }) })
           .then(function (r) { return r.json(); })
           .then(function (j) { done += (j && j.deleted) || 0; step(); })
           .catch(function () { toast('清理中断，已删除 ' + done + ' 个'); openStoreMgr(); });
@@ -5153,6 +5188,7 @@ function usersHTML(m) {
   function closeSheet() {
     $('#mask').classList.remove('on');
     $('#sheet').classList.remove('on');
+    view.keySheet = false;
   }
 
   function ruleTxt(it) {
@@ -10216,6 +10252,16 @@ document.addEventListener('click', function (ev) {
   if (a === 'exc-submit') { excSubmit(); return; }
   if (a === 'exc-withdraw') { excWithdraw(el.dataset.id); return; }
   if (a === 'exc-detail') { excFindApp(el.dataset.id); return; }
+  if (a === 'jzt-key-ok') {
+    var kv = (($('#jztKeyIn') || {}).value || '').trim();
+    if (!kv) return toast('请输入访问口令');
+    apiKeySet(kv);
+    view.keySheet = false;
+    closeSheet();
+    toast('口令已保存，正在同步');
+    cloudBoot();
+    return;
+  }
   if (a === 'exc-export-ok') { excExportOk(el.dataset.id); return; }
   if (a === 'exc-head-pass') { excDecide(el.dataset.id, true, 'head'); return; }
   if (a === 'exc-head-reject') { excDecide(el.dataset.id, false, 'head'); return; }

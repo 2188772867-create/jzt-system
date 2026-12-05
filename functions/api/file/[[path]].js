@@ -1,3 +1,13 @@
+function authed(request, env) {
+  const want = String((env && env.JZT_TOKEN) || '');
+  const got = String(request.headers.get('x-jzt-key') || '');
+  if (!want) return false;
+  if (got.length !== want.length) return false;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ got.charCodeAt(i);
+  return diff === 0;
+}
+
 function keyOf(params) {
   const p = params.path;
   return Array.isArray(p) ? p.join('/') : (p || '');
@@ -50,6 +60,8 @@ export async function onRequestGet({ request, params, env }) {
 }
 
 export async function onRequestDelete({ request, params, env }) {
+  if (!env || !env.JZT_TOKEN) return json({ ok: false, error: 'not configured' }, 503);
+  if (!authed(request, env)) return json({ ok: false, error: 'unauthorized' }, 401);
   if (!sameOrigin(request)) return json({ ok: false, error: 'cross-origin delete not allowed' }, 403);
   const key = keyOf(params);
   if (!key) return json({ ok: false, error: 'no key' }, 400);
