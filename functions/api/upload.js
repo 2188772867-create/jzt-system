@@ -34,9 +34,14 @@ export async function onRequestPost({ request, env }) {
   const type = file.type || 'application/octet-stream';
 
   if (useR2) {
-    await env.PROOFS.put(key, buf, { httpMetadata: { contentType: type } });
+    await env.PROOFS.put(key, buf, {
+      httpMetadata: { contentType: type },
+      customMetadata: { name: encodeURIComponent(file.name || ''), size: String(file.size || 0), at: day }
+    });
   } else {
-    await env.PROOFS_KV.put(key, buf, { metadata: { ct: type, name: file.name || '' } });
+    await env.PROOFS_KV.put(key, buf, {
+      metadata: { ct: type, name: file.name || '', size: file.size || 0, at: day }
+    });
   }
   return json({ ok: true, url: '/api/file/' + key, key: key, name: file.name, size: file.size, storage: useR2 ? 'r2' : 'kv' }, 200);
 }

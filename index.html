@@ -1855,6 +1855,21 @@ function applyAppointments() {
     });
     return seq;
   }
+  function cloudKeyOf(u) {
+    var s = String(u || '');
+    var i = s.indexOf('/api/file/');
+    if (i < 0) return '';
+    var k = s.slice(i + 10), q = k.indexOf('?');
+    if (q >= 0) k = k.slice(0, q);
+    return k;
+  }
+  function cloudFileDel(u) {
+    var k = cloudKeyOf(u);
+    if (!k) return Promise.resolve(false);
+    return fetch('/api/file/' + k, { method: 'DELETE' })
+      .then(function (r) { return r.ok; })
+      .catch(function () { return false; });
+  }
 
   /* ---------------- 图片存储（IndexedDB） ---------------- */
   var dbp = null;
@@ -2540,7 +2555,7 @@ function applyAppointments() {
     var keepScroll = sameScreen && !view._resetScroll;
     var anchorScroll = null;
     body.innerHTML = pageHTML();
-    if (m && view.p === 'backup') bakFillSnaps();
+    if (m && view.p === 'backup') { bakFillSnaps(); stFillSummary(); }
     if (view._pageAnchor) {
       try {
         var pgr = body.querySelector('.pager');
@@ -4956,6 +4971,82 @@ function usersHTML(m) {
       }).join('') : '<div class="empty"><span class="ec">空</span>暂无本机快照。每天首次以团长身份登录会自动生成一份，最多保留 5 份。</div>';
     });
   }
+  function fmtMB(bytes) {
+    bytes = bytes || 0;
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    return (bytes / 1048576).toFixed(1) + ' MB';
+  }
+  function stSummaryHTML(j) {
+    if (!j || !j.ok) return '<div class="small muted">云端存储未就绪：可能还没有绑定 KV</div>';
+    var total = j.total || 0, pct = Math.min(100, (total / 1073741824) * 100);
+    return '<div class="bak-stats"><div class="bak-stat"><b>' + (j.count || 0) + '</b><span>云端文件</span></div>' +
+      '<div class="bak-stat"><b>' + fmtMB(total) + '</b><span>已用空间</span></div>' +
+      '<div class="bak-stat"><b>' + pct.toFixed(1) + '%</b><span>占 1 GB</span></div></div>' +
+      '<div style="height:6px;border-radius:999px;background:#EDE7DC;overflow:hidden;margin-top:12px"><div style="height:100%;width:' + Math.max(1.5, pct) + '%;background:#A6813F"></div></div>';
+  }
+  function stFillSummary() {
+    if (!$('#stSummary')) return;
+    fetch('/api/storage').then(function (r) { return r.json(); }).then(function (j) {
+      var b = $('#stSummary'); if (b) b.innerHTML = stSummaryHTML(j);
+    }).catch(function () {
+      var b = $('#stSummary'); if (b) b.innerHTML = '<div class="small muted">云端用量读取失败，请检查网络或存储绑定</div>';
+    });
+  }
+  function stLoad() {
+    fetch('/api/storage').then(function (r) { return r.json(); }).then(function (j) {
+      var box = $('#stList'); if (!box) return;
+      if (!j || !j.ok) { box.innerHTML = '<div class="empty"><span class="ec">空</span>云端存储未就绪</div>'; return; }
+      var ref = '';
+      try { ref = JSON.stringify(S); } catch (e) { ref = ''; }
+      var orphans = [], orphanBytes = 0, rows = [];
+      (j.files || []).forEach(function (f) {
+        var used = ref.indexOf(f.key) >= 0;
+        if (!used) { orphans.push(f.key); orphanBytes += f.size || 0; }
+        rows.push({ f: f, used: used });
+      });
+      view.stOrphanKeys = orphans;
+      box.innerHTML = stSummaryHTML(j) +
+        '<div class="flex gap8" style="margin:12px 0;flex-wrap:wrap">' +
+        '<button class="btn btn-primary btn-sm" data-a="st-purge"' + (orphans.length ? '' : ' disabled') + '>清理未被引用的 ' + orphans.length + ' 个（' + fmtMB(orphanBytes) + '）</button>' +
+        '<button class="btn btn-ghost btn-sm" data-a="st-reload">刷新列表</button></div>' +
+        (rows.length ? rows.map(function (r) {
+          var f = r.f, nm = f.name || String(f.key).split('/').pop();
+          return '<div class="bak-row"><div class="bak-main"><b>' + esc(nm) + '</b><span>' + esc(f.at || '') + ' · ' + fmtMB(f.size) + ' · ' + (r.used ? '使用中' : '<span style="color:#B4543F">未被引用</span>') + '</span></div>' +
+            '<div class="flex gap8" style="flex:0 0 auto"><button class="mini danger" data-a="st-del" data-k="' + esc(f.key) + '" data-n="' + esc(nm) + '">删除</button></div></div>';
+        }).join('') : '<div class="empty"><span class="ec">空</span>云端还没有任何附件</div>');
+    }).catch(function () {
+      var box = $('#stList'); if (box) box.innerHTML = '<div class="small muted">读取失败，请检查网络</div>';
+    });
+  }
+  function openStoreMgr() {
+    openSheet('云端附件管理', '<div id="stList"><div class="small muted">正在读取云端文件…</div></div>');
+    stLoad();
+  }
+  function stDel(k, nm) {
+    if (!k) return;
+    askConfirm('删除这个云端文件？', '<b>' + esc(nm || String(k).split('/').pop()) + '</b><br><br>如果它仍被某条公告、申报或佐证引用，删除后对方将无法再查看该附件。', function () {
+      fetch('/api/file/' + k, { method: 'DELETE' }).then(function (r) { return r.ok; }).then(function (ok) {
+        toast(ok ? '已删除' : '删除失败，请重试');
+        openStoreMgr();
+      }).catch(function () { toast('删除失败，请检查网络'); openStoreMgr(); });
+    });
+  }
+  function stPurge() {
+    var keys = (view.stOrphanKeys || []).slice();
+    if (!keys.length) return toast('没有可清理的文件');
+    askConfirm('清理 ' + keys.length + ' 个未被引用的云端文件？', '这些文件已经没有任何公告、评优、灵活收集或佐证引用，删除后不可恢复，但不会影响现有业务数据。', function () {
+      var done = 0;
+      (function step() {
+        var part = keys.splice(0, 100);
+        if (!part.length) { toast('已清理 ' + done + ' 个云端文件'); openStoreMgr(); return; }
+        fetch('/api/storage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keys: part }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) { done += (j && j.deleted) || 0; step(); })
+          .catch(function () { toast('清理中断，已删除 ' + done + ' 个'); openStoreMgr(); });
+      })();
+    });
+  }
   function bakRestoreSnap(at) {
     bakList().then(function (list) {
       var x = list.filter(function (i) { return i.at === at; })[0];
@@ -5008,7 +5099,7 @@ function usersHTML(m) {
     return '<div class="pad"><div class="card"><div class="card-hd"><div class="h">数据备份与恢复</div><div class="r">当前数据约 ' + fmtSize(size) + '</div></div>' +
       '<div class="bak-stats">' + stats.map(function (x) { return '<div class="bak-stat"><b>' + x[1] + '</b><span>' + esc(x[0]) + '</span></div>'; }).join('') + '</div>' +
       '<div class="bak-note">最近本地导出：' + esc(meta.lastExportAt || '尚未导出') + ' · 最近本机快照：' + esc(meta.lastSnapAt || '尚未生成') + ' · 最近云端备份：' + esc(meta.lastCloudAt || '尚未上传') + '</div>' +
-      '<div class="bak-note" style="color:#A6813F">注意：附件文件（照片、PDF 等）保存在各设备本机，不含在这份 JSON 里；换设备后仍需重新上传。</div>' +
+      '<div class="bak-note" style="color:#A6813F">注意：附件文件（照片、PDF 等）会自动上传到云端存储，本机保留一份副本用于加速；这份 JSON 里只记录文件名与云端地址，换设备后可直接查看。</div>' +
       '<div class="flex gap8" style="margin-top:14px;flex-wrap:wrap">' +
       '<button class="btn btn-primary btn-sm" data-a="bak-export">导出全量数据（JSON）</button>' +
       '<button class="btn btn-line btn-sm" data-a="bak-import">导入数据（覆盖）</button>' +
@@ -5019,6 +5110,10 @@ function usersHTML(m) {
       '</div></div>' +
       '<div class="card"><div class="card-hd"><div class="h">本机自动快照</div><div class="r">每天首次登录自动生成 · 最多 5 份</div></div>' +
       '<div id="bakSnapList"><div class="small muted">正在读取…</div></div></div>' +
+      '<div class="card"><div class="card-hd"><div class="h">云端附件存储</div><div class="r">KV · 免费额度 1 GB</div></div>' +
+      '<div id="stSummary"><div class="small muted">正在读取云端用量…</div></div>' +
+      '<div class="flex gap8" style="margin-top:14px;flex-wrap:wrap"><button class="btn btn-line btn-sm" data-a="st-open">管理云端附件</button></div>' +
+      '<div class="small muted" style="margin-top:10px;line-height:1.9">管理页会列出每个云端文件的大小与引用状态；不再被任何数据引用的残留文件可以一键清理（回收站里的记录仍算引用，清空回收站后才可释放）。</div></div>' +
       '<div class="card"><div class="card-hd"><div class="h">使用建议</div><div class="r">防丢数据的三个层次</div></div>' +
       '<div class="small muted" style="line-height:1.95">' +
       '1. <b>每周手动导出一次 JSON</b>，存到电脑或网盘，这是最终保底。<br>' +
@@ -10006,6 +10101,10 @@ document.addEventListener('click', function (ev) {
   if (a === 'exc-final-reject') { excDecide(el.dataset.id, false, 'final'); return; }
   if (a === 'gosched') { closeSheet(); closeSystemDrawer(); if (!cur() || cur().r !== 'leader') return toast('仅记者团负责人可进入时间管理'); view.module = 'portal'; view.p = 'schedule'; view.back = 'portal'; render(); return; }
   if (a === 'gobackup') { closeSheet(); closeSystemDrawer(); if (!cur() || cur().r !== 'leader') return toast('仅记者团负责人可进入数据备份'); view.module = 'portal'; view.p = 'backup'; view.back = 'portal'; render(); return; }
+  if (a === 'st-open') { openStoreMgr(); return; }
+  if (a === 'st-reload') { stLoad(); return; }
+  if (a === 'st-del') { stDel(el.dataset.k, el.dataset.n); return; }
+  if (a === 'st-purge') { stPurge(); return; }
   if (a === 'bak-export') { exportAllData(false); return; }
   if (a === 'bak-import') { pickBakFile(); return; }
   if (a === 'bak-snap-now') { var bsm = cur(); if (!bsm || bsm.r !== 'leader') return toast('仅记者团负责人可生成本机快照'); toast('正在生成本机快照…'); bakSaveSnap('manual').then(function () { var t = loadBakMeta(); t.lastSnapAt = nowStr(); saveBakMeta(t); render(); toast('已生成本机快照'); }); return; }

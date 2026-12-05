@@ -1,6 +1,19 @@
-export async function onRequestGet({ request, params, env }) {
+function keyOf(params) {
   const p = params.path;
-  const key = Array.isArray(p) ? p.join('/') : (p || '');
+  return Array.isArray(p) ? p.join('/') : (p || '');
+}
+
+function sameOrigin(request) {
+  const origin = request.headers.get('Origin');
+  if (!origin) return true;
+  const host = new URL(request.url).host;
+  let oh = '';
+  try { oh = new URL(origin).host; } catch (e) { return false; }
+  return oh === host;
+}
+
+export async function onRequestGet({ request, params, env }) {
+  const key = keyOf(params);
   if (!key) return new Response('not found', { status: 404 });
 
   let body = null;
@@ -34,4 +47,26 @@ export async function onRequestGet({ request, params, env }) {
   const dl = new URL(request.url).searchParams.get('dl');
   if (dl) h.set('content-disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(dl));
   return new Response(body, { headers: h });
+}
+
+export async function onRequestDelete({ request, params, env }) {
+  if (!sameOrigin(request)) return json({ ok: false, error: 'cross-origin delete not allowed' }, 403);
+  const key = keyOf(params);
+  if (!key) return json({ ok: false, error: 'no key' }, 400);
+
+  if (env.PROOFS) {
+    await env.PROOFS.delete(key);
+  } else if (env.PROOFS_KV) {
+    await env.PROOFS_KV.delete(key);
+  } else {
+    return json({ ok: false, error: 'no storage bound' }, 500);
+  }
+  return json({ ok: true, key }, 200);
+}
+
+function json(o, status) {
+  return new Response(JSON.stringify(o), {
+    status: status || 200,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
+  });
 }
