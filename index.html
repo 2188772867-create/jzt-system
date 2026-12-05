@@ -4977,13 +4977,14 @@ function usersHTML(m) {
     if (bytes < 1024 * 1024) return Math.max(1, Math.round(bytes / 1024)) + ' KB';
     return (bytes / 1048576).toFixed(1) + ' MB';
   }
-  function stSummaryHTML(j) {
+  function stSummaryHTML(j, unknown) {
     if (!j || !j.ok) return '<div class="small muted">云端存储未就绪：可能还没有绑定 KV</div>';
     var total = j.total || 0, pct = Math.min(100, (total / 1073741824) * 100);
+    var tail = unknown ? '<div class="small muted" style="margin-top:8px">另有 ' + unknown + ' 个早期文件未记录大小，实际占用略高于此值。</div>' : '';
     return '<div class="bak-stats"><div class="bak-stat"><b>' + (j.count || 0) + '</b><span>云端文件</span></div>' +
       '<div class="bak-stat"><b>' + fmtMB(total) + '</b><span>已用空间</span></div>' +
       '<div class="bak-stat"><b>' + pct.toFixed(1) + '%</b><span>占 1 GB</span></div></div>' +
-      '<div style="height:6px;border-radius:999px;background:#EDE7DC;overflow:hidden;margin-top:12px"><div style="height:100%;width:' + Math.max(1.5, pct) + '%;background:#A6813F"></div></div>';
+      '<div style="height:6px;border-radius:999px;background:#EDE7DC;overflow:hidden;margin-top:12px"><div style="height:100%;width:' + Math.max(1.5, pct) + '%;background:#A6813F"></div></div>' + tail;
   }
   function stFillSummary() {
     if (!$('#stSummary')) return;
@@ -4999,20 +5000,21 @@ function usersHTML(m) {
       if (!j || !j.ok) { box.innerHTML = '<div class="empty"><span class="ec">空</span>云端存储未就绪</div>'; return; }
       var ref = '';
       try { ref = JSON.stringify(S); } catch (e) { ref = ''; }
-      var orphans = [], orphanBytes = 0, rows = [];
+      var orphans = [], orphanBytes = 0, rows = [], unknown = 0;
       (j.files || []).forEach(function (f) {
         var used = ref.indexOf(f.key) >= 0;
         if (!used) { orphans.push(f.key); orphanBytes += f.size || 0; }
+        if (!f.size) unknown++;
         rows.push({ f: f, used: used });
       });
       view.stOrphanKeys = orphans;
-      box.innerHTML = stSummaryHTML(j) +
+      box.innerHTML = stSummaryHTML(j, unknown) +
         '<div class="flex gap8" style="margin:12px 0;flex-wrap:wrap">' +
         '<button class="btn btn-primary btn-sm" data-a="st-purge"' + (orphans.length ? '' : ' disabled') + '>清理未被引用的 ' + orphans.length + ' 个（' + fmtMB(orphanBytes) + '）</button>' +
         '<button class="btn btn-ghost btn-sm" data-a="st-reload">刷新列表</button></div>' +
         (rows.length ? rows.map(function (r) {
           var f = r.f, nm = f.name || String(f.key).split('/').pop();
-          return '<div class="bak-row"><div class="bak-main"><b>' + esc(nm) + '</b><span>' + esc(f.at || '') + ' · ' + fmtMB(f.size) + ' · ' + (r.used ? '使用中' : '<span style="color:#B4543F">未被引用</span>') + '</span></div>' +
+          return '<div class="bak-row"><div class="bak-main"><b>' + esc(nm) + '</b><span>' + esc(f.at || '早期文件') + ' · ' + (f.size ? fmtMB(f.size) : '大小未知') + ' · ' + (r.used ? '使用中' : '<span style="color:#B4543F">未被引用</span>') + '</span></div>' +
             '<div class="flex gap8" style="flex:0 0 auto"><button class="mini danger" data-a="st-del" data-k="' + esc(f.key) + '" data-n="' + esc(nm) + '">删除</button></div></div>';
         }).join('') : '<div class="empty"><span class="ec">空</span>云端还没有任何附件</div>');
     }).catch(function () {
