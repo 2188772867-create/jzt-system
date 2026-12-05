@@ -1812,6 +1812,50 @@ function applyAppointments() {
     }).catch(function () { return null; });
   }
 
+  /* ---------------- 附件云存储（Cloudflare R2，经 Pages Functions） ---------------- */
+  function dataUrlBlob(d) {
+    try {
+      var m = String(d).match(/^data:([^;,]+)?(;base64)?,([\s\S]*)$/);
+      if (!m) return null;
+      var mime = m[1] || 'application/octet-stream', bin;
+      if (m[2]) {
+        var raw = atob(m[3]), arr = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+        bin = arr;
+      } else {
+        var txt = decodeURIComponent(m[3]), a2 = new Uint8Array(txt.length);
+        for (var j = 0; j < txt.length; j++) a2[j] = txt.charCodeAt(j);
+        bin = a2;
+      }
+      return new Blob([bin], { type: mime });
+    } catch (e) { return null; }
+  }
+  function cloudFilePut(item, dataUrl) {
+    if (!item || !dataUrl) return Promise.resolve('');
+    if (!/^https?:/.test(location.protocol)) return Promise.resolve('');
+    var blob = dataUrlBlob(dataUrl);
+    if (!blob) return Promise.resolve('');
+    var fd = new FormData();
+    try { fd.append('file', blob, item.n || (item.k + '.bin')); } catch (e) { return Promise.resolve(''); }
+    var ctl = window.AbortController ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 120000) : null;
+    return fetch('/api/upload', { method: 'POST', body: fd, signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw new Error('upload ' + r.status); return r.json(); })
+      .then(function (j) { if (j && j.ok && j.url) return String(j.url); return ''; })
+      .catch(function () { return ''; })
+      .then(function (u) { if (timer) clearTimeout(timer); if (u) item.url = u; return u; });
+  }
+  function attachUploadAll(list) {
+    var seq = Promise.resolve();
+    (list || []).forEach(function (it) {
+      seq = seq.then(function () {
+        if (!it || it.url) return null;
+        return getImg(it.k).then(function (d) { return cloudFilePut(it, d); });
+      });
+    });
+    return seq;
+  }
+
   /* ---------------- 图片存储（IndexedDB） ---------------- */
   var dbp = null;
   function db() {
@@ -5158,10 +5202,10 @@ function usersHTML(m) {
     if (!files.length) return '<div class="small muted">尚未添加附件</div>';
     return files.map(function (f, i) {
       var isImg = String(f.type || '').indexOf('image/') === 0;
-      return '<div class="flex-file">' + (isImg ? '<img data-k="' + esc(f.k) + '" alt="">' : '<span class="flex-file-ico">文</span>') +
-        '<div><b>' + esc(f.n) + '</b><span>' + esc(f.type || '文件') + ' · ' + Math.max(1, Math.round((f.size || 0) / 1024)) + ' KB</span></div>' +
-        '<div class="file-acts"><button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">预览</button>' +
-        '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">下载</button>' +
+      return '<div class="flex-file">' + (isImg ? '<img ' + (f.url ? 'src="' + esc(f.url) + '"' : 'data-k="' + esc(f.k) + '"') + ' alt="">' : '<span class="flex-file-ico">文</span>') +
+        '<div><b>' + esc(f.n) + '</b><span>' + esc(f.type || '文件') + ' · ' + Math.max(1, Math.round((f.size || 0) / 1024)) + ' KB' + (f.url ? ' · 云端' : ' · 本机') + '</span></div>' +
+        '<div class="file-acts"><button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">预览</button>' +
+        '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">下载</button>' +
         (removeAction ? '<button class="mini danger" data-a="' + esc(removeAction) + '" data-i="' + i + '">移除</button>' : '') + '</div></div>';
     }).join('');
   }
@@ -5191,6 +5235,12 @@ function usersHTML(m) {
       if ($('#annFileInput')) $('#annFileInput').value = '';
       if ($('#noticeFileInput')) $('#noticeFileInput').value = '';
       toast('附件已添加');
+      var pend = target.filter(function (f) { return !f.url; });
+      if (!pend.length) return;
+      attachUploadAll(pend).then(function () {
+        var b2 = $('#' + listId);
+        if (b2) { b2.innerHTML = attachFilesHTML(target, removeAction); hydrateImages(b2); }
+      });
     }).catch(function () { toast('附件读取失败，请重试'); });
   }
   function pubReadHTML(m) {
@@ -7533,7 +7583,7 @@ function cvFormHTML(m) {
   var mpair = pairOfIntern(m.s), mavg = mentorAvg(m.s);
   var deptOpts = deptsOf(m).map(function (dp) { return '<option value="' + esc(dp) + '"' + (d.dept === dp ? ' selected' : '') + '>' + esc(dp) + '</option>'; }).join('');
   var proofs = (d.proofs || []).map(function (p, i) {
-    return '<div class="proof-thumb"><img data-k="' + esc(p.k) + '" alt=""><button data-a="cv-del-proof" data-i="' + i + '">×</button></div>';
+    return '<div class="proof-thumb"><img ' + (p.url ? 'src="' + esc(p.url) + '"' : 'data-k="' + esc(p.k) + '"') + ' alt=""><button data-a="cv-del-proof" data-i="' + i + '">×</button></div>';
   }).join('');
   return '<div class="card"><div class="card-hd"><div class="h">师徒培养情况</div><div class="r">转正依据</div></div>' +
     (mpair ? '<div class="small" style="line-height:1.9">师父：<b>' + esc(mpair.masterName) + '</b>（' + esc(mpair.dept) + '）<br>师徒作业平均分：<b>' + (mavg == null ? '暂无评分' : mavg + ' 分') + '</b><br>已完成作业：' + worksOfIntern(m.s).filter(function (w) { return w.status === 'scored'; }).length + ' 份</div>' +
@@ -7551,7 +7601,7 @@ function cvSummaryHTML(cv) {
     '<div><span>部门</span><b>' + esc(cv.dept) + '</b></div><div><span>提交时间</span><b>' + esc(cv.at) + '</b></div></div>' +
     '<div class="cv-evidence">' + esc(cv.evidence) + '</div>' +
     (cv.mentorScore != null ? '<div class="small muted" style="margin-top:6px">师徒培养：师父 ' + esc(cv.mentorName || '—') + ' · 作业平均分 <b>' + cv.mentorScore + ' 分</b></div>' : '') +
-    ((cv.proofs || []).length ? '<div class="proof-row">' + cv.proofs.map(function (p) { return '<div class="proof-thumb"><img data-k="' + esc(p.k) + '" alt=""></div>'; }).join('') + '</div>' : '');
+    ((cv.proofs || []).length ? '<div class="proof-row">' + cv.proofs.map(function (p) { return '<div class="proof-thumb"><img ' + (p.url ? 'src="' + esc(p.url) + '"' : 'data-k="' + esc(p.k) + '"') + ' alt=""></div>'; }).join('') + '</div>' : '');
 }
 function cvActionable(cv, m) {
   if (!m || !cv) return false;
@@ -9709,10 +9759,10 @@ function flexFilesHTML(files) {
   return files.map(function (f, i) {
     var isImg = String(f.type || '').indexOf('image/') === 0;
     var isVid = String(f.type || '').indexOf('video/') === 0;
-    return '<div class="flex-file">' + (isImg ? '<img data-k="' + esc(f.k) + '" alt="">' : '<span class="flex-file-ico">' + (isVid ? '视' : '文') + '</span>') +
-      '<div><b>' + esc(f.n) + '</b><span>' + esc(f.type || '文件') + ' · ' + Math.max(1, Math.round((f.size || 0) / 1024)) + ' KB</span></div>' +
-      '<div class="file-acts"><button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">预览</button>' +
-      '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">下载</button>' +
+    return '<div class="flex-file">' + (isImg ? '<img ' + (f.url ? 'src="' + esc(f.url) + '"' : 'data-k="' + esc(f.k) + '"') + ' alt="">' : '<span class="flex-file-ico">' + (isVid ? '视' : '文') + '</span>') +
+      '<div><b>' + esc(f.n) + '</b><span>' + esc(f.type || '文件') + ' · ' + Math.max(1, Math.round((f.size || 0) / 1024)) + ' KB' + (f.url ? ' · 云端' : ' · 本机') + '</span></div>' +
+      '<div class="file-acts"><button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">预览</button>' +
+      '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">下载</button>' +
       '<button class="mini danger" data-a="flex-rm-file" data-i="' + i + '">移除</button></div></div>';
   }).join('');
 }
@@ -9764,6 +9814,12 @@ function flexAddFiles(files) {
     if (box) { box.innerHTML = flexFilesHTML(d.files); hydrateImages(box); }
     var inp = $('#flexFileInput'); if (inp) inp.value = '';
     toast('附件已添加');
+    var pend = d.files.filter(function (f) { return !f.url; });
+    if (!pend.length) return;
+    attachUploadAll(pend).then(function () {
+      var b2 = $('#flexFileList');
+      if (b2) { b2.innerHTML = flexFilesHTML(d.files); hydrateImages(b2); }
+    });
   }).catch(function () { toast('附件读取失败，请重试'); });
 }
 function flexRemoveFile(i) {
@@ -9809,8 +9865,8 @@ function flexView(tid) {
       '<p>' + esc(x.note || '（未填写说明）') + '</p>' +
       '<div class="flex-sub-files">' + (x.files || []).map(function (f) {
         return '<span class="file-chip"><span class="fc-name">' + esc(f.n) + '</span>' +
-          '<button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">预览</button>' +
-          '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '">下载</button></span>';
+          '<button class="mini" data-a="file-prev" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">预览</button>' +
+          '<button class="mini" data-a="file-dl" data-k="' + esc(f.k) + '" data-n="' + esc(f.n) + '" data-u="' + esc(f.url || '') + '">下载</button></span>';
       }).join('') + '</div></div>';
   }).join('') : '<div class="empty" style="padding:18px"><span class="ec">空</span>还没有人提交</div>';
   openSheet((can ? '收集记录 · ' : '我的提交 · ') + t.title, body);
@@ -9830,7 +9886,16 @@ function blobUrlFromData(d) {
     return URL.createObjectURL(blob);
   } catch (e) { return ''; }
 }
-function filePreview(k, n) {
+function previewRemote(u, n) {
+  var low = String(n || '').toLowerCase().split('?')[0];
+  if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(low)) { openSheet('附件预览 · ' + n, '<div class="req-photo-line"><img src="' + esc(u) + '" alt=""></div>'); return; }
+  if (/\.(mp4|webm|mov|m4v)$/.test(low)) { openSheet('附件预览 · ' + n, '<video src="' + esc(u) + '" controls playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000"></video>'); return; }
+  if (/\.(mp3|wav|m4a|aac|ogg)$/.test(low)) { openSheet('附件预览 · ' + n, '<audio src="' + esc(u) + '" controls style="width:100%"></audio>'); return; }
+  if (/\.pdf$/.test(low)) { openSheet('附件预览 · ' + n, '<iframe src="' + esc(u) + '" title="PDF 预览" style="width:100%;height:72vh;border:1px solid #E8EBF0;border-radius:10px;background:#fff"></iframe>'); return; }
+  toast('该格式暂不支持在线预览，请点“下载”后用本地软件打开');
+}
+function filePreview(k, n, u) {
+  if (u) { previewRemote(u, n); return; }
   getImg(k).then(function (d) {
     if (!d) return toast('附件尚未同步到本机，请稍后再试');
     var s = String(d), low = String(n || '').toLowerCase();
@@ -9846,7 +9911,13 @@ function filePreview(k, n) {
     toast('该格式暂不支持在线预览，请点“下载”后用本地软件打开');
   });
 }
-function fileDownload(k, n) {
+function fileDownload(k, n, u) {
+  if (u) {
+    var a0 = document.createElement('a');
+    a0.href = u; a0.download = n || '附件'; a0.rel = 'noopener';
+    document.body.appendChild(a0); a0.click(); a0.remove();
+    return;
+  }
   getImg(k).then(function (d) {
     if (!d) return toast('附件尚未同步到本机，请稍后再试');
     var a = document.createElement('a');
@@ -10227,8 +10298,8 @@ document.addEventListener('click', function (ev) {
   if (a === 'flex-rm-file') { flexRemoveFile(el.dataset.i); return; }
   if (a === 'flex-submit') { flexSubmit(el.dataset.id); return; }
   if (a === 'flex-view') { flexView(el.dataset.id); return; }
-  if (a === 'file-prev') { filePreview(el.dataset.k, el.dataset.n); return; }
-  if (a === 'file-dl') { fileDownload(el.dataset.k, el.dataset.n); return; }
+  if (a === 'file-prev') { filePreview(el.dataset.k, el.dataset.n, el.dataset.u); return; }
+  if (a === 'file-dl') { fileDownload(el.dataset.k, el.dataset.n, el.dataset.u); return; }
   if (a === 'flex-dl') { flexDl(el.dataset.k, el.dataset.n); return; }
   if (a === 'flex-export') { flexExport(el.dataset.id); return; }
   if (a === 'eqtab') { view.eqtab = el.dataset.v; render(); return; }
@@ -10534,7 +10605,9 @@ document.addEventListener('change', function (ev) {
           if (!d) return;
           var k = 'cvs' + Date.now().toString(36) + '_' + i + Math.random().toString(36).slice(2, 4);
           return putImg(k, d).then(function () {
-            var c = cvDraft(cur()); c.proofs.push({ k: k, name: file.name }); proofCloudPut(k, d);
+            var item = { k: k, n: file.name, type: file.type || 'image/*', size: file.size || 0 };
+            var c = cvDraft(cur()); c.proofs.push(item); proofCloudPut(k, d);
+            return cloudFilePut(item, d);
           });
         });
       });
