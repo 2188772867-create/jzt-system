@@ -4495,7 +4495,7 @@ function usersHTML(m) {
   function uploadPressPhoto(file) {
     if (!file) return;
     compress(file).then(function (d) {
-      if (!d) return toast('图片读取失败，请换一张');
+      if (!d) return toast('照片处理失败或超过 1MB，请换一张更小的图片');
       var k = 'ps' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       putImg(k, d).then(function () {
         proofCloudPut(k, d);
@@ -5242,7 +5242,7 @@ function usersHTML(m) {
     if (!view.noticeDraft) view.noticeDraft = { files: (n.files || []).slice() };
     return '<div class="field"><label>公告标题</label><input id="ntT" maxlength="60" value="' + esc(n.t) + '"></div>' +
       '<div class="field"><label>公告正文</label><textarea id="ntB" rows="14" style="width:100%;border:1px solid #E3E8EF;border-radius:10px;padding:10px;font-size:12.5px;line-height:1.8;font-family:inherit">' + esc(n.b) + '</textarea></div>' +
-      '<div class="field"><label>附件（文件 / 图片，单个不超过 20MB，最多 6 个）</label>' +
+      '<div class="field"><label>附件（文件 ≤10MB，照片 ≤1MB 自动压缩，最多 6 个）</label>' +
         '<div class="flex gap8" style="margin-bottom:8px"><button class="btn btn-line btn-sm" data-a="notice-pick-file">＋ 添加附件</button><span class="small muted">可选，图片自动压缩</span></div>' +
         '<div id="noticeFileList" class="flex-files">' + attachFilesHTML(view.noticeDraft.files, 'notice-rm-file') + '</div>' +
         '<input id="noticeFileInput" type="file" multiple accept="*/*" style="display:none">' +
@@ -5310,8 +5310,8 @@ function usersHTML(m) {
     if (!target || !files || !files.length) return;
     var arr = Array.prototype.slice.call(files);
     if (target.length + arr.length > 6) return toast('最多上传 6 个附件');
-    var oversize = arr.filter(function (f) { return f.size > 20 * 1024 * 1024; });
-    if (oversize.length) return toast('单个附件不能超过 20MB：' + oversize[0].name);
+    var oversize = arr.filter(function (f) { return String(f.type || '').indexOf('image/') !== 0 && f.size > MAX_FILE_BYTES; });
+    if (oversize.length) return toast('单个文件不能超过 10MB：' + oversize[0].name);
     var seq = Promise.resolve();
     arr.forEach(function (f, idx) {
       seq = seq.then(function () {
@@ -5319,9 +5319,10 @@ function usersHTML(m) {
         return read.then(function (data) {
           if (!data) { toast('读取失败：' + f.name); return; }
           var k = 'at' + Date.now().toString(36) + idx + Math.random().toString(36).slice(2, 5);
+          var isImg = String(f.type || '').indexOf('image/') === 0;
           return putImg(k, data).then(function () {
             proofCloudPut(k, data);
-            target.push({ k: k, n: f.name, type: f.type || '', size: f.size || 0 });
+            target.push({ k: k, n: f.name, type: f.type || '', size: isImg ? dataUrlBytes(data) : (f.size || 0) });
           });
         });
       });
@@ -5382,7 +5383,7 @@ function usersHTML(m) {
       '<div class="field"><label>标题 *</label><input id="annT" maxlength="60" value="' + esc(a.t || '') + '" placeholder="' + (isPub ? '如：2026～2027学年第一学期绩效考核结果公示' : '如：关于本周例会时间调整的通知') + '"></div>' +
       scopeHtml +
       '<div class="field"><label>正文 *</label><textarea id="annB" class="rtextarea" rows="8" placeholder="' + (isPub ? '可直接输入公示文本；如需上传文件，请在下方添加附件' : '请输入公告全文，换行即分段') + '">' + esc(a.b || '') + '</textarea></div>' +
-      '<div class="field"><label>附件（文件 / 图片，单个不超过 20MB，最多 6 个）</label>' +
+      '<div class="field"><label>附件（文件 ≤10MB，照片 ≤1MB 自动压缩，最多 6 个）</label>' +
         '<div class="flex gap8" style="margin-bottom:8px"><button class="btn btn-line btn-sm" data-a="ann-pick-file">＋ 添加附件</button><span class="small muted">可选，图片自动压缩</span></div>' +
         '<div id="annFileList" class="flex-files">' + attachFilesHTML(files, 'ann-rm-file') + '</div>' +
         '<input id="annFileInput" type="file" multiple accept="*/*" style="display:none">' +
@@ -6039,7 +6040,7 @@ function guideHTML(m) {
     sec('01', '登录与账号', '<ul><li>使用<b>学号 + 密码</b>登录；初始密码为本人手机号，可在“我的 → 修改登录密码”中修改。</li><li>账号被注销后无法登录，需联系团长 / 副团长恢复；密码遗忘可由团长在人员管理中重置。</li><li>系统角色分为：团长 / 副团长、部门负责人、正式记者、实习记者。负责人只能处理本部门事务，团长可管理全团。</li><li>“我的”页面集中展示学号、部门、身份、记者证申办、我的申请、迎新信息与密码等个人事项。</li></ul>') +
     sec('02', '公共查询', '<ul><li>左侧“公共信息 → 公共查询”全员可看。</li><li>“近期工作开放时间线”只显示<b>当前开放</b>或<b>15 天内即将开放</b>的业务；未设置时间或时间较远的业务不显示。</li><li>可查看各部门负责人姓名、近期公告与公示，以及全团成员名单（姓名、学号、部门、正式 / 实习 / 已退休 / 已清退）。</li><li>成员名单按姓名首字母 A–Z 排序，人员较多时使用底部分页。</li></ul>') +
     sec('03', '绩效考核', '<ul><li>绩效考核是<b>常设系统</b>，按学期或中期建立“考核批次”；进入系统先确认顶部“当前考核批次”。</li><li>团长 / 副团长可新建批次、切换批次、删除批次。历史批次数据互不串联。</li><li>成员在“考核填报”中按部门分别填报加分项；多部门任职需分别填报、分别排序。</li><li>部门负责人初审，团长 / 副团长终审；支持勾选后批量通过，也支持全选本页。</li><li>“批量加减分”支持多选部门、批量勾选成员、Excel / CSV 导入；录分只写入当前批次。</li><li>成绩查询显示本人分数、排名和等级；考核总览用于查看部门统计。</li></ul>') +
-    sec('04', '评优申报', '<ul><li>团长 / 副团长按批次新建评优（如“2026 年度优秀记者评选”），可编辑、开放 / 关闭、删除批次；删除批次会连带删除该批次申报记录。</li><li>每个批次单独设置申报字段：支持单行文本、多行文本、下拉选择、数字，可设必填并调整顺序；不同批次字段互不影响。</li><li>每个批次可单独选择<b>是否需要部门负责人初审</b>：需要则“成员提交 → 部门负责人初审 → 记者团终审”；不需要则提交后直接进入记者团终审。</li><li>成员在“我要申报”中填写申报理由、批次字段并上传佐证材料（最多 6 个，单个不超过 20MB）；审核完成前可撤回重填，通过后不可撤回。</li><li>部门退回的申报会提示退回意见，可修改后重新提交；评优结果在“评优结果”页自动公示通过名单。</li></ul>') +
+    sec('04', '评优申报', '<ul><li>团长 / 副团长按批次新建评优（如“2026 年度优秀记者评选”），可编辑、开放 / 关闭、删除批次；删除批次会连带删除该批次申报记录。</li><li>每个批次单独设置申报字段：支持单行文本、多行文本、下拉选择、数字，可设必填并调整顺序；不同批次字段互不影响。</li><li>每个批次可单独选择<b>是否需要部门负责人初审</b>：需要则“成员提交 → 部门负责人初审 → 记者团终审”；不需要则提交后直接进入记者团终审。</li><li>成员在“我要申报”中填写申报理由、批次字段并上传佐证材料（最多 6 个，文件 ≤10MB、照片自动压缩到 ≤1MB）；审核完成前可撤回重填，通过后不可撤回。</li><li>部门退回的申报会提示退回意见，可修改后重新提交；评优结果在“评优结果”页自动公示通过名单。</li></ul>') +
     sec('05', '招新报名', '<ul><li>团长 / 副团长按学期建立招新批次，可设置开放 / 关闭、报名表字段，并编辑或删除批次。</li><li>报名人填写报名表、选择意向部门并上传证件照；部门负责人可审核本部门报名、录入笔试面试成绩。</li><li>负责人可在“报名初审”中直接导入 Excel / CSV 成绩，系统按学号匹配。</li><li>团长可公示录取结果，系统自动为录取的实习记者开通账号；可批量导出报名表，文件按“申报部门+姓名+学号”命名。</li><li>报名名单按姓名 A–Z 排序并分页；报名状态、成绩和公示均可查询。</li></ul>') +
     sec('06', '实习转正', '<ul><li>按学期建立转正批次，团长可新建、切换、删除批次；实习记者在开放时段提交转正申请与作品 / 考核凭证。</li><li>部门负责人初审，团长 / 副团长终审；审批通过后身份转为正式记者。</li><li>支持勾选后批量通过或驳回；若审批失误，可在“我的申请”或审批记录中使用“撤回”恢复。</li><li>记者证申办也按学期批次办理，团长可新建、删除记者证批次并集中审核。</li></ul>') +
     sec('07', '师徒培养', '<ul><li>部门负责人 / 团长在“师父管理”中为本部门指定师父，并设置最少 / 最多带徒人数。</li><li>团长、副团长或部门负责人兼任其他部门记者时，也可在对应部门被指定为师父；师父身份只在被指定的部门生效，不会在全团所有部门显示。</li><li>实习记者填报选师志愿，师父本人确认后结成师徒；师父可逐个布置作业，也可以在“批量布置作业”中勾选多位徒弟，一次布置相同作业；徒弟提交后师父评分，作为转正依据。</li><li>“师父与志愿”按部门卡片展示，名单多列排布；人员多时使用分页。</li></ul>') +
@@ -7467,7 +7468,7 @@ function excFormHTML(m, b, old) {
     '<div class="small muted" style="line-height:1.8;margin-bottom:8px">申报人：' + esc(m.n) + ' · ' + esc(m.s) + ' · ' + esc(m.d || '—') + '</div>' +
     '<div class="field"><label>申报理由 / 主要事迹 *</label><textarea class="rtextarea" id="excText" rows="4" placeholder="请简要说明申报理由、主要成果与贡献">' + esc(d.text) + '</textarea></div>' +
     (fieldsHtml ? '<div class="exc-form-sec">申报信息</div>' + fieldsHtml : '') +
-    '<div class="field"><label>佐证材料（可选，最多 6 个，单个不超过 20MB）</label>' +
+    '<div class="field"><label>佐证材料（可选，最多 6 个，文件 ≤10MB、照片自动压缩到 ≤1MB）</label>' +
       '<div class="flex gap8" style="margin-bottom:8px"><button class="btn btn-line btn-sm" data-a="exc-pick-file">＋ 添加附件</button><span class="small muted">证书、作品截图、通报文件等</span></div>' +
       '<div id="excFileList" class="flex-files">' + attachFilesHTML(d.files, 'exc-rm-file') + '</div>' +
       '<input type="file" id="excFileInput" multiple accept="*/*" style="display:none">' +
@@ -7485,13 +7486,46 @@ function excResultHTML(m, b, apps) {
   if (!b) return '<div class="empty"><span class="ec">优</span>暂无评优批次</div>';
   var ok = apps.filter(function (a) { return a.status === 'approved'; });
   var pending = apps.filter(function (a) { return a.status === 'pending_head' || a.status === 'head_ok'; });
-  return '<div class="small muted" style="line-height:1.85;margin-bottom:8px">' + esc(b.name) + ' · 共 ' + apps.length + ' 人申报，已通过 ' + ok.length + ' 人' + (pending.length ? '，' + pending.length + ' 人审核中（结果未定，暂不公示）' : '') + '。</div>' +
+  var sumTxt = esc(b.name) + ' · 共 ' + apps.length + ' 人申报，已通过 ' + ok.length + ' 人' + (pending.length ? '，' + pending.length + ' 人审核中（结果未定，暂不公示）' : '') + '。';
+  var expBtn = (ok.length && (m.r === 'leader' || m.r === 'head')) ? '<button class="btn btn-line btn-sm" data-a="exc-export-ok" data-id="' + esc(b.id) + '">导出通过名单</button>' : '';
+  return '<div class="flex" style="align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap">' +
+    '<div class="small muted" style="line-height:1.85;margin:0">' + sumTxt + '</div>' + expBtn + '</div>' +
     (ok.length ? ok.map(function (a) {
       var fs = excFields(b).slice(0, 2).map(function (f) { return (a.form || {})[f.id] ? f.label + ' ' + (a.form || {})[f.id] : ''; }).filter(Boolean).join(' · ');
       return '<div class="exc-row"><div class="exc-main"><b>' + esc(a.name) + '</b><span>' + esc(a.dept || '') + ' · ' + esc(a.sid) + (fs ? ' · ' + esc(fs) : '') + '</span></div>' +
         '<div style="flex:0 0 auto"><span class="pill gold">评优通过</span></div>' +
         (m.r === 'leader' || m.r === 'head' ? '<div class="exc-acts"><button class="mini" data-a="exc-detail" data-id="' + esc(a.id) + '">详情</button></div>' : '') + '</div>';
     }).join('') : '<div class="empty"><span class="ec">待</span>本批次暂无评优结果</div>');
+}
+function excExportOk(bid) {
+  var m = cur(); if (!m) return;
+  if (m.r !== 'leader' && m.r !== 'head') return toast('仅团长 / 副团长 / 部门负责人可导出');
+  var b = excBatchById(bid); if (!b) return;
+  if (!window.XLSX) return toast('导出组件尚未加载，请刷新页面');
+  var list = excAppsOf(bid).filter(function (a) { return a.status === 'approved'; });
+  if (m.r === 'head') { var ds = headDepts(m); list = list.filter(function (a) { return ds.indexOf(a.dept) >= 0; }); }
+  if (!list.length) return toast('本批次暂无审批通过的人员');
+  list.sort(function (x, y) { return String(x.dept || '').localeCompare(String(y.dept || '')) || String(x.sid || '').localeCompare(String(y.sid || '')); });
+  var fs = excFields(b);
+  var head = ['序号', '姓名', '学号', '部门', '申报时间', '通过时间'];
+  fs.forEach(function (f) { head.push(f.label); });
+  head.push('佐证材料');
+  var aoa = [[b.name + ' · 评优通过名单（' + list.length + ' 人）']];
+  aoa.push(head);
+  list.forEach(function (a, i) {
+    var row = [i + 1, a.name, a.sid, a.dept || '', a.at || '', (a.final && a.final.at) || a.updatedAt || ''];
+    fs.forEach(function (f) { var v = (a.form || {})[f.id]; row.push(v == null || v === '' ? '' : String(v)); });
+    row.push((a.files || []).map(function (f) { return f.n; }).join('、'));
+    aoa.push(row);
+  });
+  var ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: head.length - 1 } }];
+  ws['!cols'] = head.map(function (h, i) { return { wch: i === 0 ? 6 : (i === 1 ? 11 : (i === 2 ? 16 : 18)) }; });
+  xlsxCenterSheet(ws, aoa.length, head.length);
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '评优通过名单');
+  XLSX.writeFile(wb, '评优通过名单_' + String(b.name || '').replace(/[\\\/\*\?\[\]:]/g, '').slice(0, 20) + '_' + nowStr().slice(0, 10) + '.xlsx', { compression: true, cellStyles: true });
+  toast('已导出 ' + list.length + ' 人');
 }
 function excBatchesHTML(m) {
   if (m.r !== 'leader') return '<div class="empty">仅团长 / 副团长可管理批次</div>';
@@ -9700,7 +9734,7 @@ function uploadEqPhoto(file) {
   if (!file) return;
   var kind = view.eqPhotoKind || 'before';
   compress(file).then(function (d) {
-    if (!d) return toast('图片读取失败，请重新拍摄');
+    if (!d) return toast('照片处理失败或超过 1MB，请重新拍摄');
     var k = 'eq' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     return putImg(k, d).then(function () {
       proofCloudPut(k, d);
@@ -9869,7 +9903,7 @@ function flexSubmitFormHTML(t) {
   return '<div class="eq-apply-head"><b>' + esc(t.title) + '</b><span>' + esc(t.byName || '') + ' 发起 · ' + (t.deadline ? '截止 ' + esc(t.deadline) + ' 23:59' : '长期开放') + '</span></div>' +
     '<div class="small muted" style="line-height:1.8;margin-bottom:10px">' + esc(t.desc || '') + '<br><b>需要提交：</b>' + esc(labs.join('、') || '自由提交') + '</div>' +
     '<div class="field"><label>文字说明' + ((t.req || {}).text ? ' *' : '') + '</label><textarea id="flexNote" class="rtextarea" rows="4" placeholder="补充说明、作品名称、链接等">' + esc(d.note || '') + '</textarea></div>' +
-    '<div class="field"><label>附件（文件 / 照片 / 视频，单个不超过 20MB）</label>' +
+    '<div class="field"><label>附件（文件 ≤10MB，照片自动压缩到 ≤1MB）</label>' +
       '<div class="flex gap8" style="margin-bottom:8px"><button class="btn btn-line btn-sm" data-a="flex-pick-file">＋ 添加附件</button><span class="small muted">最多 6 个</span></div>' +
       '<div id="flexFileList" class="flex-files">' + flexFilesHTML(d.files) + '</div>' +
       '<input id="flexFileInput" type="file" multiple accept="*/*" style="display:none">' +
@@ -9890,8 +9924,8 @@ function flexAddFiles(files) {
   d.files = d.files || [];
   var arr = Array.prototype.slice.call(files);
   if (d.files.length + arr.length > 6) return toast('最多上传 6 个附件');
-  var oversize = arr.filter(function (f) { return f.size > 20 * 1024 * 1024; });
-  if (oversize.length) return toast('单个附件不能超过 20MB：' + oversize[0].name);
+  var oversize = arr.filter(function (f) { return String(f.type || '').indexOf('image/') !== 0 && f.size > MAX_FILE_BYTES; });
+  if (oversize.length) return toast('单个文件不能超过 10MB：' + oversize[0].name);
   var seq = Promise.resolve();
   arr.forEach(function (f, idx) {
     seq = seq.then(function () {
@@ -9899,9 +9933,10 @@ function flexAddFiles(files) {
       return read.then(function (data) {
         if (!data) { toast('读取失败：' + f.name); return; }
         var k = 'fx' + Date.now().toString(36) + idx + Math.random().toString(36).slice(2, 5);
+        var isImg = String(f.type || '').indexOf('image/') === 0;
         return putImg(k, data).then(function () {
           proofCloudPut(k, data);
-          d.files.push({ k: k, n: f.name, type: f.type || '', size: f.size || 0 });
+          d.files.push({ k: k, n: f.name, type: f.type || '', size: isImg ? dataUrlBytes(data) : (f.size || 0) });
         });
       });
     });
@@ -9988,8 +10023,92 @@ function previewRemote(u, n) {
   if (/\.(png|jpe?g|gif|webp|bmp|svg)$/.test(low)) { openSheet('附件预览 · ' + n, '<div class="req-photo-line"><img src="' + esc(u) + '" alt=""></div>'); return; }
   if (/\.(mp4|webm|mov|m4v)$/.test(low)) { openSheet('附件预览 · ' + n, '<video src="' + esc(u) + '" controls playsinline style="width:100%;max-height:70vh;border-radius:10px;background:#000"></video>'); return; }
   if (/\.(mp3|wav|m4a|aac|ogg)$/.test(low)) { openSheet('附件预览 · ' + n, '<audio src="' + esc(u) + '" controls style="width:100%"></audio>'); return; }
-  if (/\.pdf$/.test(low)) { openSheet('附件预览 · ' + n, '<iframe src="' + esc(u) + '" title="PDF 预览" style="width:100%;height:72vh;border:1px solid #E8EBF0;border-radius:10px;background:#fff"></iframe>'); return; }
+  if (/\.pdf$/.test(low)) { pdfOpen(u, n); return; }
   toast('该格式暂不支持在线预览，请点“下载”后用本地软件打开');
+}
+var PDFJS_SRC = [
+  'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'
+];
+var PDFJS_WORKER = [
+  'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+];
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (window.__pdfjsLoading) return window.__pdfjsLoading;
+  window.__pdfjsLoading = new Promise(function (res, rej) {
+    var i = 0;
+    function next() {
+      if (i >= PDFJS_SRC.length) { rej(new Error('cdn fail')); return; }
+      var idx = i++;
+      var s = document.createElement('script');
+      s.src = PDFJS_SRC[idx];
+      s.onload = function () {
+        if (!window.pdfjsLib) { next(); return; }
+        try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER[idx]; } catch (e) {}
+        res(window.pdfjsLib);
+      };
+      s.onerror = function () { next(); };
+      document.head.appendChild(s);
+    }
+    next();
+  });
+  return window.__pdfjsLoading;
+}
+function pdfFallbackHTML(u, n) {
+  return '<div class="small muted" style="line-height:1.9">当前网络没能加载翻页组件（可能被拦截）。可以直接打开原文件浏览全部页，或用系统阅读器查看。</div>' +
+    '<button class="btn btn-primary btn-block" data-a="pdf-newtab" data-u="' + esc(u) + '" style="margin-top:12px">在新标签打开 PDF</button>' +
+    '<button class="btn btn-line btn-block" data-a="file-dl" data-k="" data-n="' + esc(n) + '" data-u="' + esc(u) + '" style="margin-top:8px">下载到本机查看</button>';
+}
+function pdfOpen(u, n) {
+  view.pdf = { url: u, name: n, doc: null, page: 1, num: 0 };
+  openSheet('附件预览 · ' + n, '<div id="pdfWrap"><div class="small muted">正在加载翻页组件…</div></div>');
+  loadPdfJs().then(function (lib) {
+    return lib.getDocument({ url: u, isEvalSupported: false }).promise;
+  }).then(function (doc) {
+    if (!view.pdf || view.pdf.url !== u) return;
+    view.pdf.doc = doc; view.pdf.num = doc.numPages; view.pdf.page = 1;
+    pdfPaint();
+  }).catch(function () {
+    var w = $('#pdfWrap');
+    if (w) w.innerHTML = pdfFallbackHTML(u, n);
+  });
+}
+function pdfGo(d) {
+  var st = view.pdf;
+  if (!st || !st.doc) return;
+  var np = st.page + d;
+  if (np < 1 || np > st.num) return;
+  st.page = np;
+  pdfPaint();
+}
+function pdfPaint() {
+  var st = view.pdf;
+  var box = $('#pdfWrap');
+  if (!st || !st.doc || !box) return;
+  box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap">' +
+    '<div class="small muted">共 ' + st.num + ' 页 · 当前第 ' + st.page + ' 页</div>' +
+    '<div class="flex gap8"><button class="mini" data-a="pdf-prev"' + (st.page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+    '<button class="mini" data-a="pdf-next"' + (st.page >= st.num ? ' disabled' : '') + '>下一页</button>' +
+    '<button class="mini" data-a="pdf-newtab" data-u="' + esc(st.url) + '">新标签</button></div></div>' +
+    '<div id="pdfCanvasBox" style="overflow:auto;text-align:center;background:#F4F6F9;border:1px solid #E8EBF0;border-radius:10px;padding:10px"><canvas id="pdfCanvas"></canvas></div>';
+  st.doc.getPage(st.page).then(function (pg) {
+    var c = $('#pdfCanvas');
+    if (!c) return;
+    var base = pg.getViewport({ scale: 1 });
+    var avail = Math.max(260, (box.clientWidth || 360) - 22);
+    var scale = Math.min(1.8, Math.max(0.35, avail / base.width));
+    var vp = pg.getViewport({ scale: scale });
+    var dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(vp.width * dpr);
+    c.height = Math.round(vp.height * dpr);
+    c.style.width = Math.round(vp.width) + 'px';
+    c.style.height = Math.round(vp.height) + 'px';
+    var ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    pg.render({ canvasContext: ctx, viewport: vp }).promise.catch(function () {});
+  }).catch(function () {});
 }
 function filePreview(k, n, u) {
   if (u) { previewRemote(u, n); return; }
@@ -10002,7 +10121,7 @@ function filePreview(k, n, u) {
     if (s.indexOf('data:application/pdf') === 0 || /\.pdf$/.test(low)) {
       var u = blobUrlFromData(s);
       if (!u) return toast('该附件无法预览，请下载后查看');
-      openSheet('附件预览 · ' + n, '<iframe src="' + u + '" title="PDF 预览" style="width:100%;height:72vh;border:1px solid #E8EBF0;border-radius:10px;background:#fff"></iframe>');
+      pdfOpen(u, n);
       return;
     }
     toast('该格式暂不支持在线预览，请点“下载”后用本地软件打开');
@@ -10097,6 +10216,7 @@ document.addEventListener('click', function (ev) {
   if (a === 'exc-submit') { excSubmit(); return; }
   if (a === 'exc-withdraw') { excWithdraw(el.dataset.id); return; }
   if (a === 'exc-detail') { excFindApp(el.dataset.id); return; }
+  if (a === 'exc-export-ok') { excExportOk(el.dataset.id); return; }
   if (a === 'exc-head-pass') { excDecide(el.dataset.id, true, 'head'); return; }
   if (a === 'exc-head-reject') { excDecide(el.dataset.id, false, 'head'); return; }
   if (a === 'exc-final-pass') { excDecide(el.dataset.id, true, 'final'); return; }
@@ -10399,6 +10519,9 @@ document.addEventListener('click', function (ev) {
   if (a === 'flex-rm-file') { flexRemoveFile(el.dataset.i); return; }
   if (a === 'flex-submit') { flexSubmit(el.dataset.id); return; }
   if (a === 'flex-view') { flexView(el.dataset.id); return; }
+  if (a === 'pdf-prev') { pdfGo(-1); return; }
+  if (a === 'pdf-next') { pdfGo(1); return; }
+  if (a === 'pdf-newtab') { window.open(el.dataset.u, '_blank', 'noopener'); return; }
   if (a === 'file-prev') { filePreview(el.dataset.k, el.dataset.n, el.dataset.u); return; }
   if (a === 'file-dl') { fileDownload(el.dataset.k, el.dataset.n, el.dataset.u); return; }
   if (a === 'flex-dl') { flexDl(el.dataset.k, el.dataset.n); return; }
@@ -10678,7 +10801,7 @@ document.addEventListener('change', function (ev) {
   if (ev.target && ev.target.id === 'onboardPhotoInput') {
     var of = ev.target.files && ev.target.files[0];
     if (of) compress(of).then(function (d) {
-      if (!d) return toast('图片读取失败，请换一张');
+      if (!d) return toast('照片处理失败或超过 1MB，请换一张更小的图片');
       var ok = 'ob' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       return putImg(ok, d).then(function () { proofCloudPut(ok, d); view.onboardPhoto = ok; var box = document.querySelector('.onboard-photo'); if (box) { box.innerHTML = '<img id="obPhotoImg" src="' + d + '" alt="证件照">'; } toast('证件照已上传'); });
     });
@@ -10689,7 +10812,7 @@ document.addEventListener('change', function (ev) {
     var f = ev.target.files && ev.target.files[0];
     if (!f) return;
     compress(f).then(function (d) {
-      if (!d) return toast('图片读取失败，请换一张');
+      if (!d) return toast('照片处理失败或超过 1MB，请换一张更小的图片');
       var k = 'ph' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       return putImg(k, d).then(function () {
         appDraft().photoKey = k; proofCloudPut(k, d); render(); toast('证件照已上传');
@@ -10817,17 +10940,34 @@ document.addEventListener('change', function (ev) {
     save(); toast('已退回成员修改'); view.p = 'pending'; render();
   }
 
-  function compress(file) {
+  var MAX_PHOTO_BYTES = 1024 * 1024;
+  var MAX_FILE_BYTES = 10 * 1024 * 1024;
+  function dataUrlBytes(d) {
+    var t = String(d || ''), i = t.indexOf(',');
+    if (i < 0) return 0;
+    return Math.round((t.length - i - 1) * 0.75);
+  }
+  function compress(file, maxBytes) {
+    maxBytes = maxBytes || MAX_PHOTO_BYTES;
     return new Promise(function (res) {
       var fr = new FileReader();
       fr.onload = function () {
         var img = new Image();
         img.onload = function () {
-          var w = img.width, h = img.height, max = 1280;
-          if (Math.max(w, h) > max) { var k = max / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
-          var c = document.createElement('canvas'); c.width = w; c.height = h;
-          c.getContext('2d').drawImage(img, 0, 0, w, h);
-          res(c.toDataURL('image/jpeg', 0.72));
+          var steps = [[1280, 0.72], [1280, 0.62], [1080, 0.56], [960, 0.5], [860, 0.46], [760, 0.42], [660, 0.38], [560, 0.34], [460, 0.3]];
+          var i = 0, out = '';
+          function draw() {
+            if (i >= steps.length) { res(dataUrlBytes(out) <= maxBytes ? out : null); return; }
+            var cfg = steps[i++];
+            var w = img.width, h = img.height, max = cfg[0];
+            if (Math.max(w, h) > max) { var k = max / Math.max(w, h); w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k)); }
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            out = c.toDataURL('image/jpeg', cfg[1]);
+            if (dataUrlBytes(out) <= maxBytes) { res(out); return; }
+            draw();
+          }
+          draw();
         };
         img.onerror = function () { res(null); };
         img.src = fr.result;

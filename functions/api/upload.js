@@ -5,6 +5,8 @@ function json(o, status) {
   });
 }
 
+const MAX_BYTES = 10 * 1024 * 1024;
+
 export async function onRequestPost({ request, env }) {
   const host = new URL(request.url).host;
   const origin = request.headers.get('Origin');
@@ -24,7 +26,7 @@ export async function onRequestPost({ request, env }) {
   try { form = await request.formData(); } catch (e) { return json({ ok: false, error: 'bad form data' }, 400); }
   const file = form.get('file');
   if (!file || typeof file === 'string') return json({ ok: false, error: 'no file' }, 400);
-  if (file.size > 20 * 1024 * 1024) return json({ ok: false, error: 'file too large (max 20MB)' }, 413);
+  if (file.size > MAX_BYTES) return json({ ok: false, error: 'file too large (max 10MB)' }, 413);
 
   const id = crypto.randomUUID().replace(/-/g, '');
   const m = /\.([a-z0-9]{1,8})$/i.exec(file.name || '');
